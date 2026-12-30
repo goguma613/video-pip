@@ -2,7 +2,7 @@
 // @name           🎬 고화질 영상 PIP (Picture-in-Picture)
 // @name:en        HD Video Picture-in-Picture
 // @namespace      https://github.com/goguma613/video-pip
-// @version        2.1.0
+// @version        2.2.0
 // @description    영상을 원본 화질 그대로 항상 위에 뜨는 작은 창으로. 영상 위 ⧉ 버튼 또는 Alt+P 한 번이면 끝.
 // @description:en Pop any video into an always-on-top window at original quality (Document Picture-in-Picture). Hover button or Alt+P.
 // @author         goguma613
@@ -69,8 +69,27 @@
     const k = Math.min(1, screen.availWidth * 0.9 / w, screen.availHeight * 0.9 / h2);
     return { width: Math.round(w * k), height: Math.round(h2 * k) };
   }
+  var WHEEL_STEP = 50;
+  var WHEEL_IDLE_MS = 300;
+  function createWheelSteps() {
+    let sum = 0, at = 0;
+    return (e) => {
+      const d = e.deltaY || e.deltaX;
+      if (e.timeStamp - at > WHEEL_IDLE_MS || sum * d < 0) sum = 0;
+      at = e.timeStamp;
+      if (e.deltaMode === 0 && Math.abs(d) < WHEEL_STEP) {
+        sum += d;
+        if (Math.abs(sum) < WHEEL_STEP) return 0;
+      }
+      sum = 0;
+      return Math.sign(d);
+    };
+  }
 
   // src/media.ts
+  var volumeFeedback = (v) => v.muted ? { text: "음소거", icon: "muted" } : { text: `${Math.round(v.volume * 100)}%`, icon: v.volume === 0 ? "muted" : "volume" };
+  var rateText = (v) => `${Number(v.playbackRate.toFixed(2))}x`;
+  var rateFeedback = (v) => ({ text: rateText(v) });
   var RATE_CYCLE = [0.5, 1, 1.25, 1.5, 2];
   var RATE_MIN = 0.25;
   var RATE_MAX = 4;
@@ -91,7 +110,12 @@
   }
   function seekBy(v, sec) {
     const r = seekRange(v);
-    if (r) v.currentTime = clamp(v.currentTime + sec, r.start, r.end);
+    if (!r) return null;
+    const from = v.currentTime;
+    const to = clamp(from + sec, r.start, r.end);
+    if (Math.abs(to - from) < 0.05) return null;
+    v.currentTime = to;
+    return { text: `${sec < 0 ? "−" : "+"}${Math.abs(sec)}초` };
   }
   function seekToRatio(v, ratio) {
     const r = seekRange(v);
@@ -120,8 +144,17 @@
   function buildCommands(session) {
     const on = (fn) => () => {
       const v = session.video();
-      if (v) fn(v);
+      const said = v && fn(v);
+      if (said) session.flash(said);
     };
+    const volume = (fn) => on((v) => {
+      fn(v);
+      return volumeFeedback(v);
+    });
+    const rate = (fn) => on((v) => {
+      fn(v);
+      return rateFeedback(v);
+    });
     return [
       { id: "pip.toggle", label: "PIP 켜기/끄기", keys: ["Alt+KeyP"], scope: "global", run: () => void session.toggle() },
       { id: "close", label: "닫기", keys: ["Escape"], scope: "player", run: () => void session.close() },
@@ -130,15 +163,15 @@
       { id: "fwd5", label: "5초 앞으로", keys: ["ArrowRight"], scope: "player", repeat: true, run: on((v) => seekBy(v, 5)) },
       { id: "back10", label: "10초 뒤로", keys: ["KeyJ"], scope: "player", repeat: true, run: on((v) => seekBy(v, -10)) },
       { id: "fwd10", label: "10초 앞으로", keys: ["KeyL"], scope: "player", repeat: true, run: on((v) => seekBy(v, 10)) },
-      { id: "volUp", label: "볼륨 올리기", keys: ["ArrowUp"], scope: "player", repeat: true, run: on((v) => changeVolume(v, 0.05)) },
-      { id: "volDown", label: "볼륨 내리기", keys: ["ArrowDown"], scope: "player", repeat: true, run: on((v) => changeVolume(v, -0.05)) },
-      { id: "mute", label: "음소거", keys: ["KeyM"], scope: "player", run: on(toggleMute) },
-      { id: "rateDown", label: "배속 낮추기", keys: ["BracketLeft"], scope: "player", repeat: true, run: on((v) => nudgeRate(v, -0.25)) },
-      { id: "rateUp", label: "배속 높이기", keys: ["BracketRight"], scope: "player", repeat: true, run: on((v) => nudgeRate(v, 0.25)) },
-      { id: "rateReset", label: "배속 1배로", keys: ["Equal"], scope: "player", run: on((v) => {
+      { id: "volUp", label: "볼륨 올리기", keys: ["ArrowUp"], scope: "player", repeat: true, run: volume((v) => changeVolume(v, 0.05)) },
+      { id: "volDown", label: "볼륨 내리기", keys: ["ArrowDown"], scope: "player", repeat: true, run: volume((v) => changeVolume(v, -0.05)) },
+      { id: "mute", label: "음소거", keys: ["KeyM"], scope: "player", run: volume(toggleMute) },
+      { id: "rateDown", label: "배속 낮추기", keys: ["BracketLeft"], scope: "player", repeat: true, run: rate((v) => nudgeRate(v, -0.25)) },
+      { id: "rateUp", label: "배속 높이기", keys: ["BracketRight"], scope: "player", repeat: true, run: rate((v) => nudgeRate(v, 0.25)) },
+      { id: "rateReset", label: "배속 1배로", keys: ["Equal"], scope: "player", run: rate((v) => {
         v.playbackRate = 1;
       }) },
-      { id: "rateCycle", label: "배속 바꾸기", keys: [], scope: "player", run: on(cycleRate) }
+      { id: "rateCycle", label: "배속 바꾸기", keys: [], scope: "player", run: rate(cycleRate) }
     ];
   }
   function comboOf(e) {
@@ -265,6 +298,14 @@
         } catch (e) {
           warn("설정 저장 실패", e);
         }
+      },
+      watch(cb) {
+        window.addEventListener("storage", (e) => {
+          if (e.key === KEY) cb();
+        });
+        window.addEventListener("pageshow", (e) => {
+          if (e.persisted) cb();
+        });
       }
     };
   }
@@ -299,11 +340,27 @@
     }
     let cfg = sanitize(raw);
     const subs = /* @__PURE__ */ new Set();
-    const save = debounce(() => backend.write(cfg), 300);
     if (migrated) backend.write(cfg);
-    const set = (patch) => {
-      cfg = sanitize({ ...cfg, ...patch });
-      save();
+    let pending = {};
+    let pendingOff = null;
+    function merged() {
+      let base = cfg;
+      try {
+        const stored = backend.read();
+        if (stored?.schema === 2) base = sanitize(stored);
+      } catch (e) {
+        warn("설정 읽기 실패", e);
+      }
+      const next = { ...base, ...pending };
+      if (pendingOff !== null) {
+        const rest = base.disabledSites.filter((s) => s !== host2);
+        next.disabledSites = pendingOff ? [...rest, host2] : rest;
+      }
+      return sanitize(next);
+    }
+    function apply(next, always = false) {
+      if (!always && JSON.stringify(next) === JSON.stringify(cfg)) return;
+      cfg = next;
       subs.forEach((fn) => {
         try {
           fn(cfg);
@@ -311,14 +368,28 @@
           warn(e);
         }
       });
-    };
+    }
+    const save = debounce(() => {
+      const next = merged();
+      pending = {};
+      pendingOff = null;
+      backend.write(next);
+      apply(next);
+    }, 300);
+    backend.watch?.(() => apply(merged()));
     return {
       get: () => cfg,
-      set,
+      set(patch) {
+        pending = { ...pending, ...patch };
+        apply(sanitize({ ...cfg, ...patch }), true);
+        save();
+      },
       siteDisabled: () => cfg.disabledSites.includes(host2),
       setSiteDisabled(off) {
+        pendingOff = off;
         const rest = cfg.disabledSites.filter((s) => s !== host2);
-        set({ disabledSites: off ? [...rest, host2] : rest });
+        apply({ ...cfg, disabledSites: off ? [...rest, host2] : rest }, true);
+        save();
       },
       subscribe(fn) {
         subs.add(fn);
@@ -687,7 +758,7 @@
   }
 
   // src/styles/player.css
-  var player_default = "/* PiP 창 안 플레이어. 이 스타일시트는 PiP 창 문서에만 있으므로, 영상이 돌아가면 효과도 저절로 사라진다. */\n:root {\n  color-scheme: dark;\n  --fg: #f1f4f8;\n  --dim: #b4bdc9;\n  --accent: #4f9dff;\n  --panel: rgba(20, 24, 32, 0.96);\n  font: 13px/1.3 system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;\n}\n* { box-sizing: border-box; margin: 0; padding: 0; }\nhtml, body { height: 100%; overflow: hidden; background: #000; color: var(--fg); }\nbutton { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: none; }\nbutton:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\nsvg { display: block; }\n[hidden] { display: none !important; }\n\n.stage { position: fixed; inset: 0; container: stage / inline-size; user-select: none; -webkit-user-select: none; }\n\n/* 영상: 사이트가 넣은 인라인 크기·위치를 덮어쓰기만 하고 지우지는 않는다(Zero-touch) */\n.slot { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; }\n.slot > video {\n  position: static !important; display: block !important;\n  width: 100% !important; height: 100% !important;\n  min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important;\n  margin: 0 !important; inset: auto !important; transform: none !important; filter: none !important;\n  object-fit: contain !important; opacity: 1 !important; visibility: visible !important;\n}\n/* controls 속성이 있는 영상의 브라우저 기본 컨트롤 숨김(Chromium). 별도 규칙이라 다른 브라우저에서 무시돼도 위 규칙은 유지 */\n.slot > video::-webkit-media-controls { display: none !important; }\n\n/* 오버레이: 항상 클릭을 받고(빈 곳 클릭 = 재생/일시정지), 숨김 상태에선 내용만 감춘다 */\n.ov { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; }\n.ov.idle { cursor: none; }\n.top, .mid, .bot { transition: opacity .14s ease, visibility 0s; }\n.ov.idle .top, .ov.idle .mid, .ov.idle .bot { opacity: 0; visibility: hidden; transition: opacity .32s ease, visibility 0s linear .32s; }\n\n.top { position: relative; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 6px 6px 20px 12px; background: linear-gradient(rgba(0, 0, 0, .7), transparent); }\n.ttl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }\n\n.mid { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 28px; pointer-events: none; }\n.mid > button { pointer-events: auto; }\n\n.bot { position: relative; z-index: 1; padding: 22px 10px 4px; background: linear-gradient(transparent, rgba(0, 0, 0, .75)); }\n\n.ib { width: 32px; height: 32px; border-radius: 8px; }\n.ib:hover { background: rgba(255, 255, 255, .14); }\n.ib svg { width: 20px; height: 20px; }\n.cb { width: 44px; height: 44px; border-radius: 50%; background: rgba(0, 0, 0, .45); }\n.cb svg { width: 26px; height: 26px; }\n.cb.big { width: 60px; height: 60px; }\n.cb.big svg { width: 34px; height: 34px; }\n.cb:hover { background: rgba(79, 157, 255, .9); }\n\n/* 시크바 */\n.seek { position: relative; height: 18px; display: flex; align-items: center; cursor: pointer; touch-action: none; }\n.track { position: relative; width: 100%; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .25); transition: height .1s; }\n.seek:hover .track, .seek.drag .track { height: 6px; }\n.buf, .played { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: inherit; }\n.buf { background: rgba(255, 255, 255, .35); }\n.played { background: var(--accent); }\n.thumb { position: absolute; top: 50%; left: 0; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--accent); transform: scale(0); transition: transform .1s; }\n.seek:hover .thumb, .seek.drag .thumb { transform: scale(1); }\n.tip { position: absolute; bottom: 20px; left: 0; transform: translateX(-50%); padding: 2px 6px; border-radius: 6px; background: var(--panel); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; display: none; }\n.seek:hover .tip, .seek.drag .tip { display: block; }\n.seek.is-live .track { cursor: pointer; }\n\n.row { display: flex; align-items: center; gap: 2px; height: 34px; }\n.time { padding: 0 6px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dim); white-space: nowrap; }\n.live { height: 20px; padding: 0 7px; margin: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: .3px; background: rgba(255, 255, 255, .16); }\n.live.edge { background: #e53935; }\n.grow { flex: 1; }\n.vol { width: 72px; height: 4px; accent-color: var(--accent); cursor: pointer; }\n.rate { min-width: 46px; height: 26px; padding: 0 9px; margin-left: 4px; border-radius: 13px; background: rgba(255, 255, 255, .12); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }\n.rate:hover { background: rgba(255, 255, 255, .2); }\n.rate.on { color: #ffb84f; }\n\n/* 화질 표시 · 메뉴 */\n.q { min-width: 44px; height: 26px; padding: 0 8px; margin-left: 4px; border-radius: 13px; background: rgba(255, 255, 255, .12); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: default; }\n.q.hd { color: #8fd0ff; }\n.q.can { cursor: pointer; }\n.q.can:hover { background: rgba(255, 255, 255, .2); }\n.qmenu { position: absolute; z-index: 2; right: 8px; bottom: 46px; width: 200px; max-width: calc(100% - 16px); max-height: calc(100% - 56px); overflow: auto; padding: 6px; border-radius: 12px; background: var(--panel); border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }\n.qhead { padding: 5px 8px 4px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }\n.qi { display: flex; width: 100%; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; text-align: left; font-size: 12.5px; }\n.qi::before { content: ''; flex: none; width: 14px; text-align: center; color: var(--accent); font-weight: 700; }\n.qi[aria-checked='true']::before { content: '✓'; }\n.qi:hover { background: rgba(255, 255, 255, .08); }\n.qsub { margin-left: auto; font-size: 11px; color: var(--dim); }\n.qsep { height: 1px; margin: 4px 6px; background: rgba(255, 255, 255, .1); }\n\n/* ⚙ 팝오버 */\n.pop { position: absolute; z-index: 2; top: 42px; right: 8px; width: 264px; max-width: calc(100% - 16px); max-height: calc(100% - 52px); overflow: auto; padding: 6px; border-radius: 12px; background: var(--panel); border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }\n.pop[hidden] { display: none; }\n.opt { display: flex; width: 100%; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 8px; text-align: left; font-size: 12.5px; }\n.opt:hover { background: rgba(255, 255, 255, .08); }\n.opt .lbl { flex: 1; }\n.opt .sub { display: block; margin-top: 2px; font-size: 11px; color: var(--dim); }\n.sw { position: relative; flex: none; width: 32px; height: 18px; border-radius: 9px; background: rgba(255, 255, 255, .25); transition: background .15s; }\n.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }\n.opt[aria-checked='true'] .sw { background: var(--accent); }\n.opt[aria-checked='true'] .sw::after { transform: translateX(14px); }\n.ver { padding: 6px 8px 3px; font-size: 11px; color: var(--dim); }\n\n/* 첫 진입 힌트 */\n.hint { position: absolute; z-index: 3; left: 50%; top: 48px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 12px; border-radius: 10px; background: rgba(79, 157, 255, .95); color: #fff; font-size: 12px; text-align: center; pointer-events: none; transition: opacity .4s; }\n.hint.out { opacity: 0; }\n\n/* 좁은 창: 중앙은 재생 버튼만, 하단은 재생 · 시간 · 배속 */\n@container stage (max-width: 359px) {\n  .mid .side, .mute, .vol { display: none; }\n  .ttl { font-size: 12px; }\n}\n/* 낮은 창: 중앙 버튼 생략 */\n@media (max-height: 200px) {\n  .mid { display: none; }\n  .top { padding-bottom: 8px; }\n  .bot { padding-top: 8px; }\n}\n@media (prefers-reduced-motion: reduce) {\n  *, *::after { transition: none !important; }\n}\n";
+  var player_default = "/* PiP 창 안 플레이어. 이 스타일시트는 PiP 창 문서에만 있으므로, 영상이 돌아가면 효과도 저절로 사라진다. */\n:root {\n  color-scheme: dark;\n  --fg: #f1f4f8;\n  --dim: #b4bdc9;\n  --accent: #4f9dff;\n  --panel: rgba(20, 24, 32, 0.96);\n  font: 13px/1.3 system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;\n}\n* { box-sizing: border-box; margin: 0; padding: 0; }\nhtml, body { height: 100%; overflow: hidden; background: #000; color: var(--fg); }\nbutton { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: none; }\nbutton:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\nsvg { display: block; }\n[hidden] { display: none !important; }\n\n.stage { position: fixed; inset: 0; container: stage / inline-size; user-select: none; -webkit-user-select: none; }\n\n/* 영상: 사이트가 넣은 인라인 크기·위치를 덮어쓰기만 하고 지우지는 않는다(Zero-touch) */\n.slot { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; }\n.slot > video {\n  position: static !important; display: block !important;\n  width: 100% !important; height: 100% !important;\n  min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important;\n  margin: 0 !important; inset: auto !important; transform: none !important; filter: none !important;\n  object-fit: contain !important; opacity: 1 !important; visibility: visible !important;\n}\n/* controls 속성이 있는 영상의 브라우저 기본 컨트롤 숨김(Chromium). 별도 규칙이라 다른 브라우저에서 무시돼도 위 규칙은 유지 */\n.slot > video::-webkit-media-controls { display: none !important; }\n\n/* 오버레이: 항상 클릭을 받고(빈 곳 클릭 = 재생/일시정지), 숨김 상태에선 내용만 감춘다 */\n.ov { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; }\n.ov.idle { cursor: none; }\n.top, .mid, .bot { transition: opacity .14s ease, visibility 0s; }\n.ov.idle .top, .ov.idle .mid, .ov.idle .bot { opacity: 0; visibility: hidden; transition: opacity .32s ease, visibility 0s linear .32s; }\n\n.top { position: relative; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 6px 6px 20px 12px; background: linear-gradient(rgba(0, 0, 0, .7), transparent); }\n.ttl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }\n\n.mid { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 28px; pointer-events: none; }\n.mid > button { pointer-events: auto; }\n\n.bot { position: relative; z-index: 1; padding: 22px 10px 4px; background: linear-gradient(transparent, rgba(0, 0, 0, .75)); }\n\n.ib { width: 32px; height: 32px; border-radius: 8px; }\n.ib:hover { background: rgba(255, 255, 255, .14); }\n.ib svg { width: 20px; height: 20px; }\n.cb { width: 44px; height: 44px; border-radius: 50%; background: rgba(0, 0, 0, .45); }\n.cb svg { width: 26px; height: 26px; }\n.cb.big { width: 60px; height: 60px; }\n.cb.big svg { width: 34px; height: 34px; }\n.cb:hover { background: rgba(79, 157, 255, .9); }\n\n/* 시크바 */\n.seek { position: relative; height: 18px; display: flex; align-items: center; cursor: pointer; touch-action: none; }\n.track { position: relative; width: 100%; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .25); transition: height .1s; }\n.seek:hover .track, .seek.drag .track { height: 6px; }\n.buf, .played { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: inherit; }\n.buf { background: rgba(255, 255, 255, .35); }\n.played { background: var(--accent); }\n.thumb { position: absolute; top: 50%; left: 0; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--accent); transform: scale(0); transition: transform .1s; }\n.seek:hover .thumb, .seek.drag .thumb { transform: scale(1); }\n.tip { position: absolute; bottom: 20px; left: 0; transform: translateX(-50%); padding: 2px 6px; border-radius: 6px; background: var(--panel); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; display: none; }\n.seek:hover .tip, .seek.drag .tip { display: block; }\n.seek.is-live .track { cursor: pointer; }\n\n.row { display: flex; align-items: center; gap: 2px; height: 34px; }\n.time { padding: 0 6px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dim); white-space: nowrap; }\n.live { height: 20px; padding: 0 7px; margin: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: .3px; background: rgba(255, 255, 255, .16); }\n.live.edge { background: #e53935; }\n.grow { flex: 1; }\n.vol { width: 72px; height: 4px; accent-color: var(--accent); cursor: pointer; }\n.rate { min-width: 46px; height: 26px; padding: 0 9px; margin-left: 4px; border-radius: 13px; background: rgba(255, 255, 255, .12); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }\n.rate:hover { background: rgba(255, 255, 255, .2); }\n.rate.on { color: #ffb84f; }\n\n/* 화질 표시 · 메뉴 */\n.q { min-width: 44px; height: 26px; padding: 0 8px; margin-left: 4px; border-radius: 13px; background: rgba(255, 255, 255, .12); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: default; }\n.q.hd { color: #8fd0ff; }\n.q.can { cursor: pointer; }\n.q.can:hover { background: rgba(255, 255, 255, .2); }\n.qmenu { position: absolute; z-index: 2; right: 8px; bottom: 46px; width: 200px; max-width: calc(100% - 16px); max-height: calc(100% - 56px); overflow: auto; padding: 6px; border-radius: 12px; background: var(--panel); border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }\n.qhead { padding: 5px 8px 4px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }\n.qi { display: flex; width: 100%; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; text-align: left; font-size: 12.5px; }\n.qi::before { content: ''; flex: none; width: 14px; text-align: center; color: var(--accent); font-weight: 700; }\n.qi[aria-checked='true']::before { content: '✓'; }\n.qi:hover { background: rgba(255, 255, 255, .08); }\n.qsub { margin-left: auto; font-size: 11px; color: var(--dim); }\n.qsep { height: 1px; margin: 4px 6px; background: rgba(255, 255, 255, .1); }\n\n/* ⚙ 팝오버 */\n.pop { position: absolute; z-index: 2; top: 42px; right: 8px; width: 264px; max-width: calc(100% - 16px); max-height: calc(100% - 52px); overflow: auto; padding: 6px; border-radius: 12px; background: var(--panel); border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }\n.pop[hidden] { display: none; }\n.opt { display: flex; width: 100%; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 8px; text-align: left; font-size: 12.5px; }\n.opt:hover { background: rgba(255, 255, 255, .08); }\n.opt .lbl { flex: 1; }\n.opt .sub { display: block; margin-top: 2px; font-size: 11px; color: var(--dim); }\n.sw { position: relative; flex: none; width: 32px; height: 18px; border-radius: 9px; background: rgba(255, 255, 255, .25); transition: background .15s; }\n.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }\n.opt[aria-checked='true'] .sw { background: var(--accent); }\n.opt[aria-checked='true'] .sw::after { transform: translateX(14px); }\n.ver { padding: 6px 8px 3px; font-size: 11px; color: var(--dim); }\n\n/* 조작 결과(볼륨 · 배속 · 탐색) */\n.osd { position: absolute; z-index: 3; left: 50%; top: 44px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 14px; background: var(--panel); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility 0s linear .2s; }\n.osd.show { opacity: 1; visibility: visible; transition: none; }\n.osd svg { width: 18px; height: 18px; }\n\n/* 첫 진입 힌트 */\n.hint { position: absolute; z-index: 3; left: 50%; top: 48px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 12px; border-radius: 10px; background: rgba(79, 157, 255, .95); color: #fff; font-size: 12px; text-align: center; pointer-events: none; transition: opacity .4s; }\n.hint.out { opacity: 0; }\n\n/* 좁은 창: 중앙은 재생 버튼만, 하단은 재생 · 시간 · 배속 */\n@container stage (max-width: 359px) {\n  .mid .side, .mute, .vol { display: none; }\n  .ttl { font-size: 12px; }\n}\n/* 낮은 창: 중앙 버튼 생략 */\n@media (max-height: 200px) {\n  .mid { display: none; }\n  .top { padding-bottom: 8px; }\n  .bot { padding-top: 8px; }\n}\n@media (prefers-reduced-motion: reduce) {\n  *, *::after { transition: none !important; }\n}\n";
 
   // src/quality.ts
   function resolutionLabel(w, h2) {
@@ -758,6 +829,7 @@
 
   // src/player-ui.ts
   var HIDE_MS = 2400;
+  var FLASH_MS = 900;
   function mountPlayerUI(win, first, deps) {
     const doc = win.document;
     doc.documentElement.lang = "ko";
@@ -793,7 +865,8 @@
     const ov = h(doc, "div", { class: "ov" }, top, mid, bot);
     const pop = buildPopover(doc, deps.config);
     const qMenu = h(doc, "div", { class: "qmenu", role: "menu", "aria-label": "화질", hidden: true });
-    const stage = h(doc, "div", { class: "stage" }, slot, ov, pop.root, qMenu);
+    const osd = h(doc, "div", { class: "osd", role: "status" });
+    const stage = h(doc, "div", { class: "stage" }, slot, ov, pop.root, qMenu, osd);
     doc.body.append(stage);
     let visible = true;
     let dragging = false;
@@ -836,9 +909,8 @@
       vol.setAttribute("aria-valuetext", `${vol.value}%`);
     }
     function renderRate() {
-      const r = video.playbackRate;
-      rate.textContent = `${Number(r.toFixed(2))}x`;
-      rate.classList.toggle("on", r !== 1);
+      rate.textContent = rateText(video);
+      rate.classList.toggle("on", video.playbackRate !== 1);
     }
     function renderQuality() {
       const w = video.videoWidth, hgt = video.videoHeight;
@@ -860,6 +932,15 @@
       renderRate();
       renderQuality();
     };
+    let hint = null;
+    let flashTimer = 0;
+    function flash(f) {
+      hint?.remove();
+      osd.replaceChildren(...f.icon ? [icon(doc, f.icon)] : [], f.text);
+      osd.classList.add("show");
+      win.clearTimeout(flashTimer);
+      flashTimer = win.setTimeout(() => osd.classList.remove("show"), FLASH_MS);
+    }
     let unbind = () => {
     };
     function bind(v) {
@@ -925,14 +1006,13 @@
         closeQuality();
       } else deps.run("play");
     });
+    const wheelStep = createWheelSteps();
     stage.addEventListener("wheel", (e) => {
       if (pop.root.contains(e.target) || qMenu.contains(e.target)) return;
-      const d = e.deltaY || e.deltaX;
-      if (!d) return;
       e.preventDefault();
-      if (e.shiftKey) nudgeRate(video, d < 0 ? 0.25 : -0.25);
-      else changeVolume(video, d < 0 ? 0.05 : -0.05);
       show();
+      const step = wheelStep(e);
+      if (step) deps.run(e.shiftKey ? step < 0 ? "rateUp" : "rateDown" : step < 0 ? "volUp" : "volDown");
     }, { passive: false });
     vol.addEventListener("input", () => {
       video.volume = Number(vol.value) / 100;
@@ -1044,10 +1124,10 @@
       deps.onKey(e);
     }, true);
     if (!deps.config.get().hinted) {
-      const hint = h(doc, "div", { class: "hint", text: "마우스를 올리면 컨트롤 · 휠 = 볼륨 · Shift+휠 = 배속" });
-      stage.append(hint);
-      win.setTimeout(() => hint.classList.add("out"), 3600);
-      win.setTimeout(() => hint.remove(), 4100);
+      const el = hint = h(doc, "div", { class: "hint", text: "마우스를 올리면 컨트롤 · 휠 = 볼륨 · Shift+휠 = 배속" });
+      stage.append(el);
+      win.setTimeout(() => el.classList.add("out"), 3600);
+      win.setTimeout(() => el.remove(), 4100);
       deps.config.set({ hinted: true });
     }
     bind(first);
@@ -1059,11 +1139,13 @@
         ttl.textContent = t;
         doc.title = t;
       },
+      flash,
       destroy() {
         unbind();
         pop.destroy();
         unsubQuality();
         win.clearTimeout(hideTimer);
+        win.clearTimeout(flashTimer);
       }
     };
   }
@@ -1103,7 +1185,7 @@
         () => config.siteDisabled(),
         (off) => config.setSiteDisabled(off)
       ),
-      h(doc, "div", { class: "ver", text: `v${"2.1.0"} · Alt+P로 언제든 켜고 끌 수 있어요` })
+      h(doc, "div", { class: "ver", text: `v${"2.2.0"} · Alt+P로 언제든 켜고 끌 수 있어요` })
     );
     const sync = () => opts.forEach((o) => o.el.setAttribute("aria-checked", String(o.get())));
     sync();
@@ -1352,6 +1434,9 @@
       refreshTitle() {
         active?.ui?.setTitle(deps.title());
       },
+      flash(f) {
+        active?.ui?.flash(f);
+      },
       home: () => active?.token?.anchor.parentNode ?? null,
       subscribe(fn) {
         subs.add(fn);
@@ -1533,8 +1618,11 @@
     }
     return {
       pick() {
-        if (manual && usable(manual) && manual.ownerDocument === doc) return manual;
-        manual = null;
+        if (manual && !(usable(manual) && manual.ownerDocument === doc)) manual = null;
+        if (manual) {
+          const i = info(manual, null);
+          if (!i.tiny && i.visible > 0) return manual;
+        }
         return best(Array.from(all).filter(usable));
       },
       at(x, y) {
@@ -1564,7 +1652,7 @@
   function boot() {
     const w = window;
     if (w.__videoPip) return;
-    w.__videoPip = "2.1.0";
+    w.__videoPip = "2.2.0";
     const top = isTopFrame();
     const adapter = pickAdapter(location);
     const local = safeLocalStorage();

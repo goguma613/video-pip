@@ -21,10 +21,14 @@ export type CommandId =
   | 'volUp' | 'volDown' | 'mute' | 'rateDown' | 'rateUp' | 'rateReset' | 'rateCycle';
 
 export function buildCommands(session: Session): Command[] {
-  const on = (fn: (v: HTMLVideoElement) => void) => () => {
+  // fn이 돌려준 결과가 있으면 PiP 창에 잠깐 보여 준다
+  const on = (fn: (v: HTMLVideoElement) => media.Feedback | null | void) => () => {
     const v = session.video();
-    if (v) fn(v);
+    const said = v && fn(v);
+    if (said) session.flash(said);
   };
+  const volume = (fn: (v: HTMLVideoElement) => void) => on((v) => { fn(v); return media.volumeFeedback(v); });
+  const rate = (fn: (v: HTMLVideoElement) => void) => on((v) => { fn(v); return media.rateFeedback(v); });
   return [
     { id: 'pip.toggle', label: 'PIP 켜기/끄기', keys: ['Alt+KeyP'], scope: 'global', run: () => void session.toggle() },
     { id: 'close', label: '닫기', keys: ['Escape'], scope: 'player', run: () => void session.close() },
@@ -33,13 +37,13 @@ export function buildCommands(session: Session): Command[] {
     { id: 'fwd5', label: '5초 앞으로', keys: ['ArrowRight'], scope: 'player', repeat: true, run: on((v) => media.seekBy(v, 5)) },
     { id: 'back10', label: '10초 뒤로', keys: ['KeyJ'], scope: 'player', repeat: true, run: on((v) => media.seekBy(v, -10)) },
     { id: 'fwd10', label: '10초 앞으로', keys: ['KeyL'], scope: 'player', repeat: true, run: on((v) => media.seekBy(v, 10)) },
-    { id: 'volUp', label: '볼륨 올리기', keys: ['ArrowUp'], scope: 'player', repeat: true, run: on((v) => media.changeVolume(v, 0.05)) },
-    { id: 'volDown', label: '볼륨 내리기', keys: ['ArrowDown'], scope: 'player', repeat: true, run: on((v) => media.changeVolume(v, -0.05)) },
-    { id: 'mute', label: '음소거', keys: ['KeyM'], scope: 'player', run: on(media.toggleMute) },
-    { id: 'rateDown', label: '배속 낮추기', keys: ['BracketLeft'], scope: 'player', repeat: true, run: on((v) => media.nudgeRate(v, -0.25)) },
-    { id: 'rateUp', label: '배속 높이기', keys: ['BracketRight'], scope: 'player', repeat: true, run: on((v) => media.nudgeRate(v, 0.25)) },
-    { id: 'rateReset', label: '배속 1배로', keys: ['Equal'], scope: 'player', run: on((v) => { v.playbackRate = 1; }) },
-    { id: 'rateCycle', label: '배속 바꾸기', keys: [], scope: 'player', run: on(media.cycleRate) },
+    { id: 'volUp', label: '볼륨 올리기', keys: ['ArrowUp'], scope: 'player', repeat: true, run: volume((v) => media.changeVolume(v, 0.05)) },
+    { id: 'volDown', label: '볼륨 내리기', keys: ['ArrowDown'], scope: 'player', repeat: true, run: volume((v) => media.changeVolume(v, -0.05)) },
+    { id: 'mute', label: '음소거', keys: ['KeyM'], scope: 'player', run: volume(media.toggleMute) },
+    { id: 'rateDown', label: '배속 낮추기', keys: ['BracketLeft'], scope: 'player', repeat: true, run: rate((v) => media.nudgeRate(v, -0.25)) },
+    { id: 'rateUp', label: '배속 높이기', keys: ['BracketRight'], scope: 'player', repeat: true, run: rate((v) => media.nudgeRate(v, 0.25)) },
+    { id: 'rateReset', label: '배속 1배로', keys: ['Equal'], scope: 'player', run: rate((v) => { v.playbackRate = 1; }) },
+    { id: 'rateCycle', label: '배속 바꾸기', keys: [], scope: 'player', run: rate(media.cycleRate) },
   ];
 }
 

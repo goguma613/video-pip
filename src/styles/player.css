@@ -101,6 +101,11 @@ svg { display: block; }
 .opt[aria-checked='true'] .sw::after { transform: translateX(14px); }
 .ver { padding: 6px 8px 3px; font-size: 11px; color: var(--dim); }
 
+/* 조작 결과(볼륨 · 배속 · 탐색) */
+.osd { position: absolute; z-index: 3; left: 50%; top: 44px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 14px; background: var(--panel); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility 0s linear .2s; }
+.osd.show { opacity: 1; visibility: visible; transition: none; }
+.osd svg { width: 18px; height: 18px; }
+
 /* 첫 진입 힌트 */
 .hint { position: absolute; z-index: 3; left: 50%; top: 48px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 12px; border-radius: 10px; background: rgba(79, 157, 255, .95); color: #fff; font-size: 12px; text-align: center; pointer-events: none; transition: opacity .4s; }
 .hint.out { opacity: 0; }

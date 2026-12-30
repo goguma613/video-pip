@@ -581,6 +581,83 @@ const qState = (page) => pipEval(page, (w) => {
   await page.close();
 }
 
+// ── M. 조작 결과 표시 · 터치패드 휠 · 여러 탭 설정 · 직접 고른 영상 ──
+console.log('\nM. 조작 표시 · 여러 탭');
+{
+  const openHere = async (page) => {
+    await page.bringToFront();
+    await page.keyboard.press('Alt+KeyP');
+    await page.waitForFunction(() => !!documentPictureInPicture.window?.document.querySelector('.stage video'), null, { timeout: 5000 });
+  };
+  const a = await context.newPage();
+  await a.goto('https://site.test/inflow.html');
+  await a.evaluate(() => localStorage.removeItem('vpip:v2'));
+  await a.reload();
+  const b = await context.newPage();
+  await b.goto('https://site.test/inflow.html');
+  await waitPlaying(a, '#v');
+  await waitPlaying(b, '#v');
+  await openHere(a);
+  const r = await pipEval(a, (w) => {
+    const d = w.document, v = d.querySelector('video'), osd = d.querySelector('.osd');
+    const said = () => (osd.classList.contains('show') ? osd.textContent : null);
+    const press = (code) => d.dispatchEvent(new w.KeyboardEvent('keydown', { code, key: 'x', bubbles: true, cancelable: true }));
+    const wheel = (n, deltaY, shiftKey = false) => { for (let i = 0; i < n; i++) d.querySelector('.stage').dispatchEvent(new w.WheelEvent('wheel', { deltaY, shiftKey, bubbles: true, cancelable: true })); };
+    const out = { before: said(), hint: !!d.querySelector('.hint') };
+    v.muted = false; v.volume = 0.5;
+    press('ArrowUp'); out.vol = said();
+    out.hintAfter = !!d.querySelector('.hint');
+    press('KeyM'); out.mute = said(); press('KeyM');
+    press('KeyL'); out.fwd = said();
+    wheel(1, -100, true); out.rate = said(); press('Equal');
+    v.volume = 0.5; wheel(20, 4); out.pad = v.volume;
+    out.pe = w.getComputedStyle(osd).pointerEvents;
+    return out;
+  });
+  check('키·휠로 바꾼 볼륨·음소거·탐색·배속이 창에 표시됨', r.before === null && r.vol === '55%' && r.mute === '음소거' && r.fwd === '+10초' && r.rate === '1.25x', JSON.stringify(r));
+  check('표시가 뜨면 첫 진입 힌트는 치우고, 클릭을 가로채지 않음', r.hint && !r.hintAfter && r.pe === 'none', JSON.stringify(r));
+  check('터치패드로 살짝 굴리면 볼륨이 조금만 바뀜', Math.abs(r.pad - 0.45) < 0.001, r.pad);
+  await a.waitForTimeout(1300);
+  check('조작 표시는 잠시 뒤 사라짐', await pipEval(a, (w) => !w.document.querySelector('.osd').classList.contains('show')));
+
+  await pipEval(a, (w) => w.document.querySelectorAll('.opt')[0].click()); // 자동 PIP 켜기
+  await a.waitForTimeout(500);
+  await pipEval(a, (w) => w.close());
+  await openHere(b);
+  const seen = await pipEval(b, (w) => w.document.querySelectorAll('.opt')[0].getAttribute('aria-checked'));
+  check('다른 탭에서 바꾼 설정이 바로 보임', seen === 'true', seen);
+  await pipEval(b, (w) => w.document.querySelectorAll('.opt')[1].click()); // ⧉ 버튼 끄기
+  await b.waitForTimeout(500);
+  const saved = await b.evaluate(() => JSON.parse(localStorage.getItem('vpip:v2')));
+  check('두 탭이 바꾼 설정이 모두 저장됨', saved.autoTabPip === true && saved.launcher === false, JSON.stringify(saved));
+  await pipEval(b, (w) => w.close());
+  await b.close();
+  await a.evaluate(() => localStorage.removeItem('vpip:v2'));
+  await a.reload();
+  await waitPlaying(a, '#v');
+
+  const chip = await hoverAndClickChip(a, '#v');
+  await chip.click();
+  await a.waitForFunction(() => !!documentPictureInPicture.window?.document.querySelector('.stage video'), null, { timeout: 5000 });
+  await pipEval(a, (w) => w.close());
+  await a.waitForTimeout(300);
+  await a.evaluate(async () => {
+    const v = document.getElementById('v');
+    v.pause();
+    v.style.display = 'none';
+    const n = Object.assign(document.createElement('video'), { id: 'n', src: '/hd.webm', muted: true, loop: true });
+    n.style.cssText = 'display:block;width:640px;height:360px';
+    document.body.prepend(n);
+    await n.play();
+  });
+  await a.evaluate(() => scrollTo(0, 0));
+  await openHere(a);
+  check('⧉로 고른 영상이 숨겨진 뒤 Alt+P → 지금 보이는 영상이 열림', (await pipEval(a, (w) => w.document.querySelector('video').id)) === 'n');
+  await pipEval(a, (w) => w.close());
+  await a.evaluate(() => localStorage.removeItem('vpip:v2'));
+  await a.close();
+}
+
 // ── G. 영상 없는 페이지 ──
 console.log('\nG. 영상 없는 페이지');
 {

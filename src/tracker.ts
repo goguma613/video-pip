@@ -65,8 +65,12 @@ export function createTracker(doc: Document, adapter: SiteAdapter): Tracker {
 
   return {
     pick() {
-      if (manual && usable(manual) && manual.ownerDocument === doc) return manual;
-      manual = null;
+      if (manual && !(usable(manual) && manual.ownerDocument === doc)) manual = null;
+      // 숨겨졌거나(SPA 이동 뒤 남은 플레이어 등) 화면 밖이면 우선하지 않는다 — 지금 보는 영상이 열려야 한다
+      if (manual) {
+        const i = info(manual, null);
+        if (!i.tiny && i.visible > 0) return manual;
+      }
       return best(Array.from(all).filter(usable));
     },
     at(x, y) {

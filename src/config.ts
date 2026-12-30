@@ -70,6 +70,8 @@ export interface Backend {
   /** 저장본이 없으면 null */
   read(): unknown;
   write(cfg: Config): void;
+  /** 다른 탭이 저장본을 바꿨을 때 알림(지원하는 저장소만) */
+  watch?(cb: () => void): void;
 }
 
 export function gmBackend(): Backend | null {
@@ -91,6 +93,10 @@ export function localBackend(storage: Storage | null): Backend {
       memory = cfg;
       try { storage?.setItem(KEY, JSON.stringify(cfg)); } catch (e) { warn('설정 저장 실패', e); }
     },
+    watch(cb) {
+      window.addEventListener('storage', (e) => { if (e.key === KEY) cb(); });
+      window.addEventListener('pageshow', (e) => { if (e.persisted) cb(); }); // 뒤로 가기로 되살아난 페이지는 그동안의 알림을 못 받았다
+    },
   };
 }
 
@@ -98,9 +104,12 @@ export function safeLocalStorage(): Storage | null {
   try { const s = window.localStorage; s.getItem(KEY); return s; } catch { return null; }
 }
 
+/** 끈 사이트 목록은 setSiteDisabled로만 바꾼다(여러 탭의 변경을 합칠 수 있게) */
+export type ConfigPatch = Partial<Omit<Config, 'schema' | 'disabledSites'>>;
+
 export interface ConfigStore {
   get(): Readonly<Config>;
-  set(patch: Partial<Config>): void;
+  set(patch: ConfigPatch): void;
   siteDisabled(): boolean;
   setSiteDisabled(off: boolean): void;
   subscribe(fn: (cfg: Readonly<Config>) => void): () => void;
@@ -127,22 +136,53 @@ export function createConfig(backend: Backend, host: string, v1: Storage | null)
   }
   let cfg = sanitize(raw);
   const subs = new Set<(c: Readonly<Config>) => void>();
-  const save = debounce(() => backend.write(cfg), 300);
   if (migrated) backend.write(cfg);
 
-  const set = (patch: Partial<Config>) => {
-    cfg = sanitize({ ...cfg, ...patch });
-    save();
+  // 여러 탭이 같은 저장본을 쓴다. 통째로 덮어쓰면 다른 탭의 변경이 사라지므로,
+  // 이 탭에서 바꾸고 아직 저장하지 않은 것(pending)만 최신 저장본 위에 얹는다.
+  let pending: ConfigPatch = {};
+  let pendingOff: boolean | null = null; // 이 사이트 끄기/켜기
+
+  function merged(): Config {
+    let base: Config = cfg;
+    try {
+      const stored = backend.read() as Partial<Config> | null;
+      if (stored?.schema === 2) base = sanitize(stored); // 지워졌거나 깨졌으면 지금 설정을 그대로 쓴다
+    } catch (e) { warn('설정 읽기 실패', e); }
+    const next = { ...base, ...pending };
+    if (pendingOff !== null) {
+      const rest = base.disabledSites.filter((s) => s !== host);
+      next.disabledSites = pendingOff ? [...rest, host] : rest;
+    }
+    return sanitize(next);
+  }
+  function apply(next: Config, always = false): void {
+    if (!always && JSON.stringify(next) === JSON.stringify(cfg)) return;
+    cfg = next;
     subs.forEach((fn) => { try { fn(cfg); } catch (e) { warn(e); } });
-  };
+  }
+  const save = debounce(() => {
+    const next = merged();
+    pending = {};
+    pendingOff = null;
+    backend.write(next);
+    apply(next);
+  }, 300);
+  backend.watch?.(() => apply(merged()));
 
   return {
     get: () => cfg,
-    set,
+    set(patch) {
+      pending = { ...pending, ...patch };
+      apply(sanitize({ ...cfg, ...patch }), true);
+      save();
+    },
     siteDisabled: () => cfg.disabledSites.includes(host),
     setSiteDisabled(off) {
+      pendingOff = off;
       const rest = cfg.disabledSites.filter((s) => s !== host);
-      set({ disabledSites: off ? [...rest, host] : rest });
+      apply({ ...cfg, disabledSites: off ? [...rest, host] : rest }, true);
+      save();
     },
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     flush: () => save.flush(),

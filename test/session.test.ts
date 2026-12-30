@@ -34,7 +34,7 @@ function setup(over: Partial<SessionDeps> = {}) {
     docPip: () => true,
     requestWindow: vi.fn(async () => { const w = fakeWindow(); wins.push(w); return w as unknown as Window; }),
     mountUI: vi.fn((win: Window) => {
-      const ui = { slot: win.document.body, setVideo: vi.fn(), setTitle: vi.fn(), destroy: vi.fn() };
+      const ui = { slot: win.document.body, setVideo: vi.fn(), setTitle: vi.fn(), flash: vi.fn(), destroy: vi.fn() };
       uis.push(ui);
       return ui;
     }),

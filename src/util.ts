@@ -47,3 +47,24 @@ export function pipWindowSize(v: HTMLVideoElement, longEdge: number): { width: n
   const k = Math.min(1, (screen.availWidth * 0.9) / w, (screen.availHeight * 0.9) / h);
   return { width: Math.round(w * k), height: Math.round(h * k) };
 }
+
+const WHEEL_STEP = 50, WHEEL_IDLE_MS = 300;
+
+/**
+ * 휠 이벤트 → 단계(-1 위 · 0 아직 · 1 아래). 마우스 휠은 한 칸이 이벤트 하나(보통 100px)지만,
+ * 터치패드는 몇 px짜리 이벤트를 쏟아내므로 모아서 한 단계로 센다(살짝 굴렸는데 볼륨이 0이 되지 않게).
+ */
+export function createWheelSteps(): (e: WheelEvent) => number {
+  let sum = 0, at = 0;
+  return (e) => {
+    const d = e.deltaY || e.deltaX; // Windows는 Shift+휠이 가로 스크롤로 온다
+    if (e.timeStamp - at > WHEEL_IDLE_MS || sum * d < 0) sum = 0;
+    at = e.timeStamp;
+    if (e.deltaMode === 0 && Math.abs(d) < WHEEL_STEP) {
+      sum += d;
+      if (Math.abs(sum) < WHEEL_STEP) return 0;
+    }
+    sum = 0;
+    return Math.sign(d);
+  };
+}

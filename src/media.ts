@@ -1,6 +1,17 @@
 // 영상 조작. 사용자가 명령했을 때만 호출된다(열 때 배속·볼륨을 바꾸지 않는다).
 import { clamp } from './util';
 
+/** 조작 결과 표시(PiP 창에 잠깐 뜨는 글자) */
+export interface Feedback {
+  text: string;
+  icon?: 'volume' | 'muted';
+}
+
+export const volumeFeedback = (v: HTMLVideoElement): Feedback =>
+  v.muted ? { text: '음소거', icon: 'muted' } : { text: `${Math.round(v.volume * 100)}%`, icon: v.volume === 0 ? 'muted' : 'volume' };
+export const rateText = (v: HTMLVideoElement): string => `${Number(v.playbackRate.toFixed(2))}x`;
+export const rateFeedback = (v: HTMLVideoElement): Feedback => ({ text: rateText(v) });
+
 export const RATE_CYCLE = [0.5, 1, 1.25, 1.5, 2];
 const RATE_MIN = 0.25, RATE_MAX = 4;
 
@@ -23,9 +34,15 @@ export function togglePlay(v: HTMLVideoElement): void {
   else v.pause();
 }
 
-export function seekBy(v: HTMLVideoElement, sec: number): void {
+/** 움직였으면 표시할 글자, 못 움직였으면(처음·끝·탐색 불가) null */
+export function seekBy(v: HTMLVideoElement, sec: number): Feedback | null {
   const r = seekRange(v);
-  if (r) v.currentTime = clamp(v.currentTime + sec, r.start, r.end);
+  if (!r) return null;
+  const from = v.currentTime;
+  const to = clamp(from + sec, r.start, r.end);
+  if (Math.abs(to - from) < 0.05) return null;
+  v.currentTime = to;
+  return { text: `${sec < 0 ? '−' : '+'}${Math.abs(sec)}초` };
 }
 
 export function seekToRatio(v: HTMLVideoElement, ratio: number): void {

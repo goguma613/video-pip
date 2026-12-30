@@ -92,4 +92,77 @@ describe('설정', () => {
     b.write({ ...DEFAULTS, launcher: false });
     expect(JSON.parse(s.getItem('vpip:v2')!).launcher).toBe(false);
   });
+
+  it('여러 탭: 저장할 때 내가 바꾼 항목만 덮어쓴다', () => {
+    const mem = memoryBackend();
+    const a = createConfig(mem.backend, 'a.com', null);
+    const b = createConfig(mem.backend, 'b.com', null);
+    a.set({ autoTabPip: true });
+    a.setSiteDisabled(true);
+    a.flush();
+    const seen = vi.fn();
+    b.subscribe(seen);
+    b.set({ launcher: false });
+    b.setSiteDisabled(true);
+    b.flush();
+    const c = mem.stored() as Config;
+    expect(c).toMatchObject({ autoTabPip: true, launcher: false });
+    expect([...c.disabledSites].sort()).toEqual(['a.com', 'b.com']);
+    expect(b.get().autoTabPip).toBe(true);            // 다른 탭의 변경도 반영
+    expect(seen).toHaveBeenLastCalledWith(b.get());
+    a.setSiteDisabled(false);
+    a.flush();
+    expect((mem.stored() as Config).disabledSites).toEqual(['b.com']);
+  });
+
+  it('여러 탭: 저장한 뒤에는 다시 내 옛값으로 되돌리지 않는다', () => {
+    const mem = memoryBackend();
+    const a = createConfig(mem.backend, 'a.com', null);
+    const b = createConfig(mem.backend, 'a.com', null);
+    a.set({ autoTabPip: true });
+    a.flush();
+    b.set({ autoTabPip: false });
+    b.flush();
+    a.set({ pipLongEdge: 700 });
+    a.flush();
+    expect(mem.stored()).toMatchObject({ autoTabPip: false, pipLongEdge: 700 });
+  });
+
+  it('여러 탭: 다른 탭의 변경을 바로 반영하되, 저장 전인 내 변경은 지킨다', () => {
+    let changed = () => {};
+    const mem = memoryBackend();
+    const a = createConfig({ ...mem.backend, watch: (cb) => { changed = cb; } }, 'a.com', null);
+    const seen = vi.fn();
+    a.subscribe(seen);
+    a.set({ launcher: false });
+    mem.backend.write({ ...DEFAULTS, quality: 'max' });
+    changed();
+    expect(a.get()).toMatchObject({ launcher: false, quality: 'max' });
+    expect(seen).toHaveBeenCalledTimes(2);
+    changed();
+    expect(seen).toHaveBeenCalledTimes(2); // 바뀐 게 없으면 알리지 않음
+  });
+
+  it('저장본이 지워지거나 깨져도 지금 설정을 잃지 않는다', () => {
+    const s = memoryStorage();
+    const cfg = createConfig(localBackend(s), 'a.com', null);
+    cfg.set({ autoTabPip: true });
+    cfg.flush();
+    for (const broken of [null, '{broken', '[]']) {
+      s.clear();
+      if (broken) s.setItem('vpip:v2', broken);
+      cfg.set({ launcher: false });
+      cfg.flush();
+      expect(JSON.parse(s.getItem('vpip:v2')!)).toMatchObject({ autoTabPip: true, launcher: false });
+    }
+  });
+
+  it('localStorage 백엔드: 다른 탭의 저장(storage 이벤트)만 알린다', () => {
+    const cb = vi.fn();
+    localBackend(memoryStorage()).watch!(cb);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'other' }));
+    expect(cb).not.toHaveBeenCalled();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'vpip:v2' }));
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
 });

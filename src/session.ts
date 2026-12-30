@@ -7,6 +7,7 @@
 //   I4 requestWindow는 열기의 첫 await (사용자 활성화가 만료되지 않게)
 import * as dock from './dock';
 import type { DockToken } from './dock';
+import type { Feedback } from './media';
 import { warn } from './util';
 
 export type Mode = 'idle' | 'opening' | 'doc' | 'legacy';
@@ -17,6 +18,8 @@ export interface MountedUI {
   slot: Element;
   setVideo(v: HTMLVideoElement): void;
   setTitle(title: string): void;
+  /** 조작 결과를 잠깐 보여 준다 */
+  flash(f: Feedback): void;
   destroy(): void;
 }
 
@@ -50,6 +53,8 @@ export interface Session {
   /** 페이지가 전체화면에 들어가면 영상을 돌려보낸다 */
   fullscreen(el: Element | null): void;
   refreshTitle(): void;
+  /** 조작 결과를 PiP 창에 잠깐 보여 준다(기본 PiP면 아무 일도 없음) */
+  flash(f: Feedback): void;
   /** PiP 영상의 원래 자리(부모). PiP 중이 아니면 null */
   home(): Node | null;
   subscribe(fn: (mode: Mode) => void): () => void;
@@ -224,6 +229,10 @@ export function createSession(deps: SessionDeps): Session {
 
     refreshTitle() {
       active?.ui?.setTitle(deps.title());
+    },
+
+    flash(f) {
+      active?.ui?.flash(f);
     },
 
     home: () => active?.token?.anchor.parentNode ?? null,

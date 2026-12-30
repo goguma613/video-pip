@@ -6,7 +6,7 @@ import { adoptCss, h, icon } from './dom';
 import * as media from './media';
 import { resolutionLabel, type QualityControl } from './quality';
 import type { MountedUI } from './session';
-import { clamp, fmtTime } from './util';
+import { clamp, createWheelSteps, fmtTime } from './util';
 
 export interface PlayerDeps {
   title: string;
@@ -22,6 +22,7 @@ export interface PlayerDeps {
 }
 
 const HIDE_MS = 2400;
+const FLASH_MS = 900;
 
 export function mountPlayerUI(win: Window, first: HTMLVideoElement, deps: PlayerDeps): MountedUI {
   const doc = win.document;
@@ -66,7 +67,8 @@ export function mountPlayerUI(win: Window, first: HTMLVideoElement, deps: Player
   const ov = h(doc, 'div', { class: 'ov' }, top, mid, bot);
   const pop = buildPopover(doc, deps.config);
   const qMenu = h(doc, 'div', { class: 'qmenu', role: 'menu', 'aria-label': '화질', hidden: true });
-  const stage = h(doc, 'div', { class: 'stage' }, slot, ov, pop.root, qMenu);
+  const osd = h(doc, 'div', { class: 'osd', role: 'status' });
+  const stage = h(doc, 'div', { class: 'stage' }, slot, ov, pop.root, qMenu, osd);
   doc.body.append(stage);
 
   // ── 표시 갱신 ──
@@ -111,9 +113,8 @@ export function mountPlayerUI(win: Window, first: HTMLVideoElement, deps: Player
     vol.setAttribute('aria-valuetext', `${vol.value}%`);
   }
   function renderRate(): void {
-    const r = video.playbackRate;
-    rate.textContent = `${Number(r.toFixed(2))}x`;
-    rate.classList.toggle('on', r !== 1);
+    rate.textContent = media.rateText(video);
+    rate.classList.toggle('on', video.playbackRate !== 1);
   }
   function renderQuality(): void {
     const w = video.videoWidth, hgt = video.videoHeight;
@@ -129,6 +130,17 @@ export function mountPlayerUI(win: Window, first: HTMLVideoElement, deps: Player
     if (!qMenu.hidden) buildQualityMenu();
   }
   const renderAll = () => { renderProgress(); renderPlay(); renderVolume(); renderRate(); renderQuality(); };
+
+  // ── 조작 결과 표시 ── 키·휠로 바꾼 값이 바로 보이게(좁은 창엔 볼륨 표시가 없다)
+  let hint: HTMLElement | null = null;
+  let flashTimer = 0;
+  function flash(f: media.Feedback): void {
+    hint?.remove(); // 같은 자리의 첫 진입 힌트와 겹치지 않게
+    osd.replaceChildren(...(f.icon ? [icon(doc, f.icon)] : []), f.text);
+    osd.classList.add('show');
+    win.clearTimeout(flashTimer);
+    flashTimer = win.setTimeout(() => osd.classList.remove('show'), FLASH_MS);
+  }
 
   // ── 영상 이벤트 ──
   let unbind: () => void = () => {};
@@ -186,15 +198,14 @@ export function mountPlayerUI(win: Window, first: HTMLVideoElement, deps: Player
     else deps.run('play');
   });
 
-  // 휠 = 볼륨, Shift+휠 = 배속 (Windows는 Shift+휠이 가로 스크롤로 와서 deltaX도 본다)
+  // 휠 = 볼륨, Shift+휠 = 배속
+  const wheelStep = createWheelSteps();
   stage.addEventListener('wheel', (e) => {
     if (pop.root.contains(e.target as Node) || qMenu.contains(e.target as Node)) return;
-    const d = e.deltaY || e.deltaX;
-    if (!d) return;
     e.preventDefault();
-    if (e.shiftKey) media.nudgeRate(video, d < 0 ? 0.25 : -0.25);
-    else media.changeVolume(video, d < 0 ? 0.05 : -0.05);
     show();
+    const step = wheelStep(e);
+    if (step) deps.run(e.shiftKey ? (step < 0 ? 'rateUp' : 'rateDown') : (step < 0 ? 'volUp' : 'volDown'));
   }, { passive: false });
 
   vol.addEventListener('input', () => {
@@ -301,10 +312,10 @@ export function mountPlayerUI(win: Window, first: HTMLVideoElement, deps: Player
 
   // ── 첫 진입 힌트(1회) ──
   if (!deps.config.get().hinted) {
-    const hint = h(doc, 'div', { class: 'hint', text: '마우스를 올리면 컨트롤 · 휠 = 볼륨 · Shift+휠 = 배속' });
-    stage.append(hint);
-    win.setTimeout(() => hint.classList.add('out'), 3600);
-    win.setTimeout(() => hint.remove(), 4100);
+    const el = hint = h(doc, 'div', { class: 'hint', text: '마우스를 올리면 컨트롤 · 휠 = 볼륨 · Shift+휠 = 배속' });
+    stage.append(el);
+    win.setTimeout(() => el.classList.add('out'), 3600);
+    win.setTimeout(() => el.remove(), 4100);
     deps.config.set({ hinted: true });
   }
 
@@ -315,11 +326,13 @@ export function mountPlayerUI(win: Window, first: HTMLVideoElement, deps: Player
     slot,
     setVideo: bind,
     setTitle(t) { ttl.textContent = t; doc.title = t; },
+    flash,
     destroy() {
       unbind();
       pop.destroy();
       unsubQuality();
       win.clearTimeout(hideTimer);
+      win.clearTimeout(flashTimer);
     },
   };
 }
